@@ -17,7 +17,14 @@ class Person:
     group: str           # Grupo: first_class, second_class, third_class ou crew
     is_priority: bool    # True = mulher ou criança; False = homem adulto
     arrival_time: float  # Minuto (a partir de t = 0) em que chega ao convés
-
+# Representa um bote salva-vidas durante a simulação.
+@dataclass
+class Lifeboat:
+    boat_id: str          # Nome histórico do bote (ex.: "Boat 7", "Collapsible C")
+    side: str             # Bordo: "starboard" ou "port"
+    boat_type: str        # Tipo: "standard", "emergency" ou "collapsible"
+    capacity: int         # Capacidade nominal máxima (65, 40 ou 47)
+    dedicated_davit: bool # True para os 16 principais; False para os 4 dobráveis
 
 # ==============================================================================
 # 2. FUNÇÕES AUXILIARES DE GERAÇÃO DE PESSOAS E CHEGADAS
@@ -107,6 +114,43 @@ def _generate_people(params: dict, rng: random.Random) -> list[Person]:
     people.sort(key=lambda p: p.arrival_time)
     return people
 
+def _build_lifeboats(params: dict) -> list[Lifeboat]:
+    """Cria os 20 botes salva-vidas (10 por bordo) com nomes históricos e capacidades do config."""
+    types_cfg = params.get("lifeboat_types", {})
+    std_info = types_cfg.get("standard", {"capacity": 65, "dedicated_davit": True})
+    emg_info = types_cfg.get("emergency", {"capacity": 40, "dedicated_davit": True})
+    col_info = types_cfg.get("collapsible", {"capacity": 47, "dedicated_davit": False})
+
+    # Botes numerados ímpares ficam a estibordo; pares ficam a bombordo (como no Titanic)
+    specs = [
+        ("Boat 1", "starboard", "emergency", emg_info),
+        ("Boat 2", "port", "emergency", emg_info),
+    ]
+    for num in range(3, 17):
+        side = "starboard" if num % 2 == 1 else "port"
+        specs.append((f"Boat {num}", side, "standard", std_info))
+
+    specs.extend(
+        [
+            ("Collapsible A", "starboard", "collapsible", col_info),
+            ("Collapsible B", "port", "collapsible", col_info),
+            ("Collapsible C", "starboard", "collapsible", col_info),
+            ("Collapsible D", "port", "collapsible", col_info),
+        ]
+    )
+
+    lifeboats: list[Lifeboat] = []
+    for boat_id, side, b_type, info in specs:
+        lifeboats.append(
+            Lifeboat(
+                boat_id=boat_id,
+                side=side,
+                boat_type=b_type,
+                capacity=int(info.get("capacity", 65)),
+                dedicated_davit=bool(info.get("dedicated_davit", True)),
+            )
+        )
+    return lifeboats
 
 # ==============================================================================
 # 3. PROCESSO DE CHEGADA DE CADA PESSOA NO SIMPY
@@ -116,6 +160,7 @@ def _person_arrival_process(
     person: Person,
     queues_by_side: dict[str, list[Person]],
     event_log: list[dict],
+    rng: random.Random,
 ) -> simpy.Generator:
     """Espera até `person.arrival_time` e encaminha a pessoa para a fila de um bordo."""
     # Avança o tempo da simulação até ao instante em que esta pessoa chega ao convés
@@ -123,9 +168,8 @@ def _person_arrival_process(
     if delay > 0:
         yield env.timeout(delay)
 
-    # TODO (Lisa & Bia): substituir esta escolha simples (ímpar/par) pela lógica
-    # real de escolha de bordo/fila quando definirem as regras de acesso.
-    chosen_side = "starboard" if person.person_id % 2 == 1 else "port"
+    # Escolha aleatória (50% / 50%) entre estibordo e bombordo na chegada ao convés
+    chosen_side = rng.choice(["starboard", "port"])
     queues_by_side[chosen_side].append(person)
 
     # Regista o evento de chegada (útil para depuração, análise ou animação futura)
@@ -140,6 +184,103 @@ def _person_arrival_process(
         }
     )
 
+def _board_passengers(
+    queue: list[Person],
+    capacity: int,
+    rule: str,
+) -> list[Person]:
+    """Retira pessoas da fila por ordem de chegada (FIFO) conforme a regra do bordo."""
+    boarded: list[Person] = []
+    remaining: list[Person] = []
+
+    # Primeiro embarcam mulheres e crianças por ordem de chegada
+    for person in queue:
+        if person.is_priority and len(boarded) < capacity:
+            boarded.append(person)
+        else:
+            remaining.append(person)
+
+    # A estibordo, se sobrarem lugares, embarcam homens adultos por ordem de chegada
+    if rule == "women_and_children_priority_men_allowed_if_space" and len(boarded) < capacity:
+        still_remaining: list[Person] = []
+        for person in remaining:
+            if not person.is_priority and len(boarded) < capacity:
+                boarded.append(person)
+            else:
+                still_remaining.append(person)
+        remaining = still_remaining
+
+    # Atualiza a fila original deixando apenas quem não conseguiu embarcar
+    queue[:] = remaining
+    return boarded
+
+
+def _lifeboat_process(
+    env: simpy.Environment,
+    boat: Lifeboat,
+    davits_by_side: dict[str, simpy.Resource],
+    queues_by_side: dict[str, list[Person]],
+    launched_boats: list[dict],
+    event_log: list[dict],
+    params: dict,
+    rng: random.Random,
+) -> simpy.Generator:
+    """Ciclo de vida de um bote: espera, ocupa davit, embarca, desce e liberta o davit."""
+    boarding_start = float(params.get("boarding_start_min", 50.0))
+    list_apparent = float(params.get("list_apparent_min", 80.0))
+
+    # 1. Espera pelo início do embarque (e pela montagem se for bote dobrável)
+    wait_time = max(boarding_start - env.now, 0.0)
+    if not boat.dedicated_davit:
+        setup_low, setup_high = params.get("collapsible_setup_duration_min", (20, 30))
+        wait_time += rng.uniform(float(setup_low), float(setup_high))
+
+    if wait_time > 0:
+        yield env.timeout(wait_time)
+
+    # 2. Ocupa uma grua (davit) disponível do seu bordo
+    with davits_by_side[boat.side].request() as req:
+        yield req
+
+        # 3. Tempo de carregamento (mais lento antes da inclinação evidente, mais rápido depois)
+        if env.now < list_apparent:
+            load_low, load_high = params.get("loading_duration_early_min", (15, 30))
+        else:
+            load_low, load_high = params.get("loading_duration_late_min", (5, 15))
+        yield env.timeout(rng.uniform(float(load_low), float(load_high)))
+
+        # Recolhe passageiros da fila desse bordo segundo as regras do oficial
+        side_rule = params.get("side_rules", {}).get(boat.side, "women_and_children_only")
+        effective_capacity = boat.capacity
+        if env.now < list_apparent:
+            effective_capacity = max(1, round(boat.capacity * float(params.get("early_load_factor", 1.0))))
+        occupants = _board_passengers(queues_by_side[boat.side], effective_capacity, side_rule)
+
+        # 4. Descida até à água
+        lower_low, lower_high = params.get("lowering_duration_min", (5, 10))
+        yield env.timeout(rng.uniform(float(lower_low), float(lower_high)))
+
+        # 5. Regista o lançamento do bote na água e liberta o davit ao sair do bloco `with`
+        record = {
+            "boat_id": boat.boat_id,
+            "side": boat.side,
+            "boat_type": boat.boat_type,
+            "capacity": boat.capacity,
+            "departure_min": round(env.now, 2),
+            "occupants": occupants,
+            "count": len(occupants),
+        }
+        launched_boats.append(record)
+        event_log.append(
+            {
+                "time": round(env.now, 2),
+                "event": "boat_launched",
+                "boat_id": boat.boat_id,
+                "side": boat.side,
+                "count": len(occupants),
+                "capacity": boat.capacity,
+            }
+        )
 
 # ==============================================================================
 # 4. FUNÇÃO PRINCIPAL DE UMA REPLICAÇÃO DA SIMULAÇÃO
@@ -160,11 +301,9 @@ def run_simulation(params: dict | None = None, seed: int = 42) -> dict:
 
     # Recursos de davits por bordo (8 estibordo, 8 bombordo por omissão)
     davits_cfg = cfg.get("davits", {})
-    davits_per_side = int(davits_cfg.get("per_side", 8))
-
     davits_by_side = {
-        "starboard": simpy.Resource(env, capacity=davits_per_side),
-        "port": simpy.Resource(env, capacity=davits_per_side),
+        "starboard": simpy.Resource(env, capacity=int(davits_cfg.get("starboard", 8))),
+        "port": simpy.Resource(env, capacity=int(davits_cfg.get("port", 8))),
     }
 
     # Filas de espera em cada bordo e histórico de eventos
@@ -174,19 +313,54 @@ def run_simulation(params: dict | None = None, seed: int = 42) -> dict:
     # Gera todas as pessoas e lança um processo SimPy para cada chegada
     people = _generate_people(cfg, rng)
     for person in people:
-        env.process(_person_arrival_process(env, person, queues_by_side, event_log))
+        env.process(_person_arrival_process(env, person, queues_by_side, event_log, rng))
 
-    # TODO (Lisa & Bia): adicionar aqui os processos dos botes (montagem dos dobráveis,
-    # embarque segundo side_rules de estibordo/bombordo, tempos de carga e descida).
-    _ = davits_by_side
+    # Cria os 20 botes salva-vidas e lança um processo SimPy para cada um
+    launched_boats: list[dict] = []
+    lifeboats = _build_lifeboats(cfg)
+    for boat in lifeboats:
+        env.process(
+            _lifeboat_process(
+                env,
+                boat,
+                davits_by_side,
+                queues_by_side,
+                launched_boats,
+                event_log,
+                cfg,
+                rng,
+            )
+        )
 
-    # Corre a simulação até ao fim do horizonte temporal
+    # Corre a simulação até ao fim do horizonte temporal (160 min)
     env.run(until=horizon)
 
-    # Contagens finais provisórias (enquanto o embarque nos botes ainda não está ligado)
-    remaining_in_queues = sum(len(q) for q in queues_by_side.values())
-    saved_count = 0
+    # Contabiliza todos os sobreviventes nos botes lançados antes do afundamento
+    saved_people: list[Person] = []
+    for record in launched_boats:
+        saved_people.extend(record["occupants"])
+
+    saved_count = len(saved_people)
     lost_count = len(people) - saved_count
+    remaining_in_queues = sum(len(q) for q in queues_by_side.values())
+
+    # Detalhe de salvos por grupo e género (para comparar com historical_outcomes)
+    saved_by_group: dict[str, dict[str, int]] = {}
+    for group_name in cfg.get("demographics", {}).get("by_group", {}):
+        grp_saved = [p for p in saved_people if p.group == group_name]
+        wc_saved = sum(1 for p in grp_saved if p.is_priority)
+        men_saved = sum(1 for p in grp_saved if not p.is_priority)
+        saved_by_group[group_name] = {
+            "women_and_children": wc_saved,
+            "men": men_saved,
+            "total": len(grp_saved),
+        }
+
+    # Resumo dos botes lançados (sem a lista detalhada de objetos Person para ficar legível)
+    boats_summary = [
+        {k: v for k, v in rec.items() if k != "occupants"}
+        for rec in launched_boats
+    ]
 
     return {
         "seed": seed,
@@ -195,6 +369,9 @@ def run_simulation(params: dict | None = None, seed: int = 42) -> dict:
         "saved": saved_count,
         "lost": lost_count,
         "remaining_in_queues": remaining_in_queues,
+        "boats_launched": len(launched_boats),
+        "saved_by_group": saved_by_group,
+        "boats_summary": boats_summary,
         "event_log": event_log,
     }
 
@@ -204,6 +381,13 @@ def run_simulation(params: dict | None = None, seed: int = 42) -> dict:
 # ==============================================================================
 if __name__ == "__main__":
     result = run_simulation(BASELINE_PARAMS, seed=42)
-    summary = {k: v for k, v in result.items() if k != "event_log"}
-    print("Baseline dry-run summary:", summary)
-    print("Total arrival events logged:", len(result["event_log"]))
+    summary = {
+        k: v
+        for k, v in result.items()
+        if k not in ("event_log", "boats_summary", "saved_by_group")
+    }
+    print("Baseline summary:", summary)
+    print("Saved by group:", result["saved_by_group"])
+    print("Boats launched:")
+    for boat in result["boats_summary"]:
+        print(" ", boat)

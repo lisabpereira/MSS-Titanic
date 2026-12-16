@@ -100,8 +100,8 @@ BASELINE_PARAMS = {
             {"start": 45, "end": 60, "share": 1.00},
         ],
         "third_class": [
-            {"start": 40, "end": 65, "share": 0.15},
-            {"start": 65, "end": 95, "share": 0.85},
+            {"start": 55, "end": 85, "share": 0.15},
+            {"start": 85, "end": 125, "share": 0.85},
         ],
         "crew": [
             {"start": 50, "end": 100, "share": 0.30},
@@ -124,7 +124,8 @@ BASELINE_PARAMS = {
     "total_nominal_capacity": 1178,
 
     # --- Boarding, Loading & Lowering Durations (minutes) ---
-    "collapsible_setup_duration_min": (20, 30),
+    "collapsible_setup_duration_min": (45, 75),
+    "early_load_factor": 0.74,
     "loading_duration_early_min": (15, 30),
     "loading_duration_late_min": (5, 15),
     "lowering_duration_min": (5, 10),
