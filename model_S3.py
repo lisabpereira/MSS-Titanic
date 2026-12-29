@@ -742,7 +742,7 @@ if __name__ == "__main__":
     import math
     import statistics as st
 
-    SCENARIO_NAME = "S2_Murdoch"
+    SCENARIO_NAME = "S3_Murdoch"
     PARAMS_TO_USE = PARAMS
     N_REPLICATIONS = 100
     SEEDS = list(range(N_REPLICATIONS))     # same seeds in every model -> paired comparison
