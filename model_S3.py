@@ -4,7 +4,7 @@ from dataclasses import dataclass
 import random
 import simpy
 
-from config_S2 import PARAMS, get_params   # Scenario 2 parameters (stand-alone file)
+from config_S3 import PARAMS, get_params   # Scenario 2 parameters (stand-alone file)
 
 
 
