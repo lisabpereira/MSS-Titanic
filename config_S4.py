@@ -11,7 +11,7 @@ PARAMS = {
     "prep_order_min": 25,
     "main_boats_prep_duration_min": 15,
     "main_boats_swung_out_min": 40,
-    "boarding_start_min": 45,   # >>> CHANGED (was 50): order to load the boats ~00:25 = t 45; better fit of departures
+    "boarding_start_min": 45,   
     "list_apparent_min": 80,
     "engine_room_abandon_min": 100,
     "sinking_window_min": (155, 160),
@@ -128,8 +128,8 @@ PARAMS = {
 
     # --- Boarding, Loading & Lowering Durations (minutes) ---
     "collapsible_setup_duration_min": (45, 75),
-    "early_load_factor": 1.0,                  # >>> S1 (b): baseline 0.74 -> full capacity from the start
-    "loading_duration_early_min": (5, 15),     # >>> S1 (c): baseline (15, 30) -> no hesitation, as fast as after t = 80
+    "early_load_factor": 1.0,                 
+    "loading_duration_early_min": (5, 15), 
     "loading_duration_late_min": (5, 15),
     "lowering_duration_min": (5, 10),
     "lowering_duration_fast_min": 5,
@@ -144,11 +144,7 @@ PARAMS = {
     "water_temp_f": 35.0,
     "include_extra_ocean_saves": False,
 
-    # ==========================================================================
-    # >>> NEW (Ann-Laure) — crew resources, collapsibles and calibrated behaviour
-    # ==========================================================================
-    # Deck crew (seamen) who uncover and swing out the 16 davit boats.
-    # Available from prep_order_min (t = 25). Several groups work in parallel per side.
+
     "deck_crew_per_side": 4,
     "boat_prep_duration_min": (10, 20),          # Uniform(a, b); mean 15 = main_boats_prep_duration_min
 
@@ -183,8 +179,6 @@ PARAMS = {
         "crew":         {"women_and_children": 0.94, "men": 0.70},
     },
 
-    # >>> END NEW
-    # ==========================================================================
 
     # --- Historical Departure Log: (boat_id, side, departure_min, cap, crew, male_pax, w_and_c, total) ---
     "historical_departures": [
