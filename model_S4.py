@@ -4,7 +4,11 @@ from dataclasses import dataclass
 import random
 import simpy
 
+<<<<<<< HEAD:model_S4.py
 from config_S4 import PARAMS, get_params   # Scenario 4 parameters (stand-alone file)
+=======
+from config_S4 import PARAMS, get_params   
+>>>>>>> 1d3c615bd3233b53b535078db5af62e368bde436:model_S4
 
 
 
@@ -633,9 +637,13 @@ def run_simulation(params: dict | None = None, seed: int = 42) -> dict:
         "saved_by_group": saved_by_group,
         "boats_summary": boats_summary,
         "event_log": event_log,
+<<<<<<< HEAD:model_S4.py
         # CHANGED: teams_cfg removed (only needed by the removed team_* KPIs)
         "kpis": _compute_kpis(cfg, people, launched_boats, event_log, horizon),
         
+=======
+        "kpis": _compute_kpis(cfg, people, launched_boats, event_log, horizon),        
+>>>>>>> 1d3c615bd3233b53b535078db5af62e368bde436:model_S4
     }
 
 
@@ -730,7 +738,11 @@ if __name__ == "__main__":
     summary = {
         k: v
         for k, v in result.items()
+<<<<<<< HEAD:model_S4.py
         if k not in ("event_log", "boats_summary", "saved_by_group", "kpis")   # CHANGED: KPIs printed below
+=======
+        if k not in ("event_log", "boats_summary", "saved_by_group", "kpis")
+>>>>>>> 1d3c615bd3233b53b535078db5af62e368bde436:model_S4
     }
     print("Scenario 4 summary:", summary)
     print("Saved by group:", result["saved_by_group"])
@@ -759,9 +771,12 @@ if __name__ == "__main__":
     SEEDS = list(range(N_REPLICATIONS))     # same seeds in every model -> paired comparison
     T_975 = 1.984                           # Student t quantile (97.5%) for n - 1 = 99
 
+<<<<<<< HEAD:model_S4.py
     # CHANGED: the table now shows the KPIs of the report (from run_simulation()["kpis"]).
     # REMOVED: the manual list (lost, saved per group and category); the same information is
     # now in the survival rates by class and by gender.
+=======
+>>>>>>> 1d3c615bd3233b53b535078db5af62e368bde436:model_S4
     rows = [run_simulation(PARAMS_TO_USE, seed=s)["kpis"] for s in SEEDS]
 
     # Mean and 95% confidence interval for each KPI
