@@ -4,7 +4,7 @@ from dataclasses import dataclass
 import random
 import simpy
 
-from newconfig import BASELINE_PARAMS, get_scenario_params
+from config_BaselineS0 import BASELINE_PARAMS, get_scenario_params
 
 
 

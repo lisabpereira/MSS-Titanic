@@ -4,7 +4,7 @@ from dataclasses import dataclass
 import random
 import simpy
 
-from config_S3 import PARAMS, get_params   # Scenario 2 parameters (stand-alone file)
+from config_S3 import PARAMS, get_params   # Scenario 3 parameters (stand-alone file)
 
 
 
@@ -427,92 +427,102 @@ def _lifeboat_process(
             if boat.boat_id in davit_freed and not davit_freed[boat.boat_id].triggered:
                 davit_freed[boat.boat_id].succeed()
 # ==============================================================================
-#KPIs OF ONE REPLICATION 
+# KPIs OF ONE REPLICATION (only the KPIs used in the report, sections 4.2)
 # ==============================================================================
 # Units: minutes for times, persons for counts, % for rates.
-# Population of each KPI:
+#
+# REMOVED (not used in the report text) — were in the previous version of _compute_kpis:
+#   - reached_deck, rowers                          (intermediate counts)
+#   - time_in_system_saved_passengers_mean_min      (arrival on deck -> boat in the water)
+#   - time_on_deck_left_mean_min                    (time on deck of the people left behind)
+#   - pct_saved_of_reached_{group}, wait_saved_mean_min_{group}   (results by group, conditional)
+#   - queue_arrivals / queue_L_mean / queue_W_mean_min / queue_L_max per side   (deck queues)
+#   - team_boats_served / team_service_mean_min / team_boat_wait_mean_min /
+#     team_utilisation_pct / team_boats_waiting_mean per side   (lowering-team subsystem)
+#   !! The team_* KPIs were used to compare the simulation with the theoretical queueing
+#   !! model of section 3 (team_clearing_prediction). If that comparison is still in the
+#   !! report, keep a copy of the old _compute_kpis for it.
+# REMOVED: the argument teams_cfg (only needed by the team_* KPIs).
+#
+# Who is counted in each KPI:
+#   - "saved": everybody in a launched boat (passengers + crew rowers);
 #   - "saved passengers": people who queued on the deck and boarded as passengers
-#     (crew rowers are excluded: they never wait as passengers);
-#   - "reached deck": everybody who joined a queue (boarding_attempt_prob said yes);
-#   - "left on deck": people still in a queue at the sinking (t = 160).
-# Time on deck = time from arrival on the deck to leaving the queue (boarding) or to the
-# sinking for people left on deck. It is computed for EVERY person who reached the deck,
-# so the overall mean is a properly weighted mean (not an average of group averages).
+#     (crew rowers are excluded: they never wait in a queue);
+#   - "reached the deck": people who decided to seek a seat (boarding_attempt_prob)
+#     and joined the queue of one side.
 def _mean(values) -> float:
     values = list(values)
     return sum(values) / len(values) if values else float("nan")
 
 
 def _compute_kpis(cfg: dict, people: list[Person], launched_boats: list[dict],
-                  event_log: list[dict], horizon: float, teams_cfg: dict) -> dict:
-    """Returns a flat dictionary of KPIs for one replication."""
-    groups = list(cfg.get("demographics", {}).get("by_group", {}).keys())
-    boarding_start = float(cfg.get("boarding_start_min", 45.0))
-    by_id = {p.person_id: p for p in people}
+                  event_log: list[dict], horizon: float) -> dict:
+    """Returns a flat dictionary with the KPIs used in the report, for one replication."""
+    by_group = cfg.get("demographics", {}).get("by_group", {})
+    saved = [p for rec in launched_boats for p in rec["occupants"]]
+    k: dict[str, float] = {}
 
-    # arrival time and side of every person who joined a queue
-    arrivals = {e["person_id"]: (e["time"], e["side"]) for e in event_log if e["event"] == "arrival"}
+    # ---- 1. Number and rate of survival (overall, by class, by gender) ----------------
+    # Survival rate = people saved / people on board in that group (from the config).
+    # "Gender" is approximated by the model's two categories: women & children vs men.
+    k["saved"] = len(saved)
+    k["survival_rate_pct"] = 100 * len(saved) / len(people)
+    for g, info in by_group.items():
+        n_saved_g = sum(1 for p in saved if p.group == g)
+        k[f"survival_rate_pct_{g}"] = 100 * n_saved_g / int(info["total"])
+    n_wc = sum(int(i.get("women_and_children", 0)) for i in by_group.values())
+    n_men = sum(int(i.get("men", 0)) for i in by_group.values())
+    k["survival_rate_pct_women_children"] = 100 * sum(1 for p in saved if p.is_priority) / n_wc
+    k["survival_rate_pct_men"] = 100 * sum(1 for p in saved if not p.is_priority) / n_men
+    # people saved on each side of the ship (used to show where a gain is made)
+    for side in ("starboard", "port"):
+        k[f"saved_{side}"] = sum(len(r["occupants"]) for r in launched_boats if r["side"] == side)
 
-    # time at which each queued person left the queue (boarded as passenger or taken as rower)
+    # ---- 2. Lifeboats launched in time and occupancy ------------------------------------
+    # A boat counts only if it reached the water before the sinking (t = horizon).
+    # Occupancy rate = people in the launched boats / seats of the launched boats
+    # (rowers included). Empty seats = seats of the launched boats - people in them.
+    k["boats_launched"] = len(launched_boats)
+    seats = sum(r["capacity"] for r in launched_boats)
+    k["seats_launched"] = seats
+    k["empty_seats"] = seats - len(saved)
+    k["occupancy_rate_pct"] = 100 * len(saved) / seats if seats else float("nan")
+    # time (min after the collision) at which the first and the last boat reached the water
+    k["first_departure_min"] = min((r["departure_min"] for r in launched_boats), default=float("nan"))
+    k["last_departure_min"] = max((r["departure_min"] for r in launched_boats), default=float("nan"))
+
+    # ---- 3. Cycle time per lifeboat -------------------------------------------------------
+    # Time during which a lowering team works on one boat = loading + lowering
+    # (from the moment a team takes the boat to the moment the boat is in the water).
+    k["cycle_time_mean_min"] = _mean(r["departure_min"] - r["team_start_min"] for r in launched_boats)
+
+    # ---- 4. Waiting time in the deck queues -------------------------------------------------
+    # arrival time on the deck of every person who joined a queue
+    arrivals = {e["person_id"]: e["time"] for e in event_log if e["event"] == "arrival"}
+    # moment each queued person left the queue (= end of loading of his/her boat)
     leave: dict[int, float] = {}
-    saved_passengers = []          # (person, wait on deck, time in system, side)
     for rec in launched_boats:
         for p in rec["occupants"]:
             if p.person_id in arrivals:
                 leave[p.person_id] = rec["board_min"]
-        for p in rec["passengers"]:
-            t_arr, side = arrivals[p.person_id]
-            saved_passengers.append((p, rec["board_min"] - t_arr, rec["departure_min"] - t_arr, side))
-    time_on_deck = {pid: leave.get(pid, horizon) - t for pid, (t, _s) in arrivals.items()}
+    # (a) Wait of the SAVED passengers: arrival on deck -> boarding (rowers excluded)
+    k["wait_saved_passengers_mean_min"] = _mean(
+        rec["board_min"] - arrivals[p.person_id] for rec in launched_boats for p in rec["passengers"])
+    # (b) Time on deck of EVERYBODY who reached the deck: until boarding, or until the
+    #     sinking for the people who were never taken (one value per person, so it is a
+    #     properly weighted mean).
+    k["time_on_deck_all_reached_mean_min"] = _mean(leave.get(pid, horizon) - t for pid, t in arrivals.items())
 
-    k: dict[str, float] = {}
-    # --- whole system: population ---
-    k["reached_deck"] = len(arrivals)
-    k["no_attempt"] = sum(1 for e in event_log if e["event"] == "no_attempt")
-    k["left_on_deck"] = sum(1 for pid in arrivals if pid not in leave)
-    # --- lifeboats ---
-    seats = sum(r["capacity"] for r in launched_boats)
-    occupants = sum(len(r["occupants"]) for r in launched_boats)
-    k["seats_launched"] = seats
-    k["empty_seats"] = seats - occupants
-    k["occupancy_rate_pct"] = 100 * occupants / seats if seats else float("nan")
-    k["rowers"] = sum(len(r["occupants"]) - len(r["passengers"]) for r in launched_boats)
-    # --- waiting times (minutes) ---
-    k["wait_saved_passengers_mean_min"] = _mean(w for _, w, _, _ in saved_passengers)
-    k["time_in_system_saved_passengers_mean_min"] = _mean(t for _, _, t, _ in saved_passengers)
-    k["time_on_deck_left_mean_min"] = _mean(time_on_deck[pid] for pid in arrivals if pid not in leave)
-    k["time_on_deck_all_reached_mean_min"] = _mean(time_on_deck.values())
-    # --- conditional results by group ---
-    for g in groups:
-        reached_g = [pid for pid in arrivals if by_id[pid].group == g]
-        saved_g = [x for x in saved_passengers if x[0].group == g]
-        k[f"pct_saved_of_reached_{g}"] = 100 * len(saved_g) / len(reached_g) if reached_g else float("nan")
-        k[f"wait_saved_mean_min_{g}"] = _mean(w for _, w, _, _ in saved_g)
-    # --- passenger queues on deck (one per side) ---
-    for side in ("starboard", "port"):
-        ids = [pid for pid, (_t, s) in arrivals.items() if s == side]
-        area = sum(time_on_deck[pid] for pid in ids)            # person-minutes spent waiting
-        k[f"queue_arrivals_{side}"] = len(ids)
-        k[f"queue_L_mean_{side}"] = area / horizon               # time-average number waiting
-        k[f"queue_W_mean_min_{side}"] = area / len(ids) if ids else float("nan")
-        events = sorted([(arrivals[pid][0], 1) for pid in ids] + [(leave.get(pid, horizon), -1) for pid in ids])
-        current = maximum = 0
-        for _t, d in events:
-            current += d
-            maximum = max(maximum, current)
-        k[f"queue_L_max_{side}"] = maximum
-    # --- lowering-team subsystem (servers = teams, customers = ready boats) ---
-    window = horizon - boarding_start
-    for side in ("starboard", "port"):
-        recs = [r for r in launched_boats if r["side"] == side]
-        service = [r["departure_min"] - r["team_start_min"] for r in recs]       # loading + lowering
-        boat_wait = [r["team_start_min"] - r["team_request_min"] for r in recs]  # wait for a free team
-        c = int(teams_cfg[side])
-        k[f"team_boats_served_{side}"] = len(recs)
-        k[f"team_service_mean_min_{side}"] = _mean(service)
-        k[f"team_boat_wait_mean_min_{side}"] = _mean(boat_wait)
-        k[f"team_utilisation_pct_{side}"] = 100 * sum(service) / (c * window)
-        k[f"team_boats_waiting_mean_{side}"] = sum(boat_wait) / window
+    # ---- 5. People stranded on board at the sinking -------------------------------------------
+    # stranded = everybody not in a launched boat, split into:
+    #   - still waiting on the deck (in a queue at t = horizon);
+    #   - never sought a seat (stayed below or elsewhere on the ship).
+    # Note: the second number is computed as stranded - on deck, NOT as the number of
+    # "no_attempt" events: about 40-60 crew men who did not seek a seat were still taken
+    # as rowers (rowers are chosen among all the crew), so they are saved.
+    k["stranded_total"] = len(people) - len(saved)
+    k["stranded_on_deck"] = sum(1 for pid in arrivals if pid not in leave)
+    k["stranded_never_sought_seat"] = k["stranded_total"] - k["stranded_on_deck"]
     return k
 
 # ==============================================================================
@@ -520,7 +530,7 @@ def _compute_kpis(cfg: dict, people: list[Person], launched_boats: list[dict],
 # ==============================================================================
 def run_simulation(params: dict | None = None, seed: int = 42) -> dict:
     """Runs one replication of the simulation (t = 0 to `sim_horizon_min`) and returns the metrics."""
-    # Makes sure PARAMS (Scenario 2) is not modified directly if no parameters are given
+    # Makes sure PARAMS (Scenario 3) is not modified directly if no parameters are given
     cfg = get_params() if params is None else params
 
     # Dedicated random generator with `seed`, so that the replication is reproducible
@@ -623,7 +633,8 @@ def run_simulation(params: dict | None = None, seed: int = 42) -> dict:
         "saved_by_group": saved_by_group,
         "boats_summary": boats_summary,
         "event_log": event_log,
-        "kpis" : _compute_kpis(cfg, people, launched_boats, event_log, horizon, teams_cfg),
+        # CHANGED: teams_cfg removed (only needed by the removed team_* KPIs)
+        "kpis": _compute_kpis(cfg, people, launched_boats, event_log, horizon),
         
     }
 
@@ -719,9 +730,9 @@ if __name__ == "__main__":
     summary = {
         k: v
         for k, v in result.items()
-        if k not in ("event_log", "boats_summary", "saved_by_group")
+        if k not in ("event_log", "boats_summary", "saved_by_group", "kpis")   # CHANGED: KPIs printed below
     }
-    print("Scenario 2 summary:",summary)
+    print("Scenario 3 summary:", summary)
     print("Saved by group:", result["saved_by_group"])
     print("Boats launched:")
     for boat in result["boats_summary"]:
@@ -748,31 +759,15 @@ if __name__ == "__main__":
     SEEDS = list(range(N_REPLICATIONS))     # same seeds in every model -> paired comparison
     T_975 = 1.984                           # Student t quantile (97.5%) for n - 1 = 99
 
-    groups = ["first_class", "second_class", "third_class", "crew"]
-    rows = []
-    for s in SEEDS:
-        r = run_simulation(PARAMS_TO_USE, seed=s)
-        boats = r["boats_summary"]
-        row = {
-            "seed": s,
-            "saved": r["saved"],
-            "lost": r["lost"],
-            "boats_launched": r["boats_launched"],
-            "empty_seats": sum(b["capacity"] - b["count"] for b in boats),
-            "saved_starboard": sum(b["count"] for b in boats if b["side"] == "starboard"),
-            "saved_port": sum(b["count"] for b in boats if b["side"] == "port"),
-        }
-        for g in groups:
-            row[f"{g}_women_and_children"] = r["saved_by_group"][g]["women_and_children"]
-            row[f"{g}_men"] = r["saved_by_group"][g]["men"]
-        rows.append(row)
+    # CHANGED: the table now shows the KPIs of the report (from run_simulation()["kpis"]).
+    # REMOVED: the manual list (lost, saved per group and category); the same information is
+    # now in the survival rates by class and by gender.
+    rows = [run_simulation(PARAMS_TO_USE, seed=s)["kpis"] for s in SEEDS]
 
     # Mean and 95% confidence interval for each KPI
     print(f"=== {SCENARIO_NAME}: mean and 95% CI over {N_REPLICATIONS} replications ===")
     for k in rows[0]:
-        if k == "seed":
-            continue
         values = [row[k] for row in rows]
         m, sd = st.mean(values), st.stdev(values)
         h = T_975 * sd / math.sqrt(len(values))
-        print(f"  {k:32s} {m:8.1f}  (95% CI: {m - h:7.1f} to {m + h:7.1f})")
+        print(f"  {k:36s} {m:8.1f}  (95% CI: {m - h:7.1f} to {m + h:7.1f})")
