@@ -16,8 +16,8 @@ import copy
 import itertools
 import statistics as st
 
-import model
-from config import get_scenario_params
+import model_BaselineS0 as model
+from config_BaselineS0 import get_scenario_params
 
 GROUPS = ["first_class", "second_class", "third_class", "crew"]
 CATS = ["women_and_children", "men"]
