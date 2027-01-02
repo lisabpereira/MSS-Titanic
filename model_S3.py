@@ -427,22 +427,9 @@ def _lifeboat_process(
             if boat.boat_id in davit_freed and not davit_freed[boat.boat_id].triggered:
                 davit_freed[boat.boat_id].succeed()
 # ==============================================================================
-# KPIs OF ONE REPLICATION (only the KPIs used in the report, sections 4.2)
+# KPIs OF ONE REPLICATION 
 # ==============================================================================
 # Units: minutes for times, persons for counts, % for rates.
-#
-# REMOVED (not used in the report text) — were in the previous version of _compute_kpis:
-#   - reached_deck, rowers                          (intermediate counts)
-#   - time_in_system_saved_passengers_mean_min      (arrival on deck -> boat in the water)
-#   - time_on_deck_left_mean_min                    (time on deck of the people left behind)
-#   - pct_saved_of_reached_{group}, wait_saved_mean_min_{group}   (results by group, conditional)
-#   - queue_arrivals / queue_L_mean / queue_W_mean_min / queue_L_max per side   (deck queues)
-#   - team_boats_served / team_service_mean_min / team_boat_wait_mean_min /
-#     team_utilisation_pct / team_boats_waiting_mean per side   (lowering-team subsystem)
-#   !! The team_* KPIs were used to compare the simulation with the theoretical queueing
-#   !! model of section 3 (team_clearing_prediction). If that comparison is still in the
-#   !! report, keep a copy of the old _compute_kpis for it.
-# REMOVED: the argument teams_cfg (only needed by the team_* KPIs).
 #
 # Who is counted in each KPI:
 #   - "saved": everybody in a launched boat (passengers + crew rowers);
@@ -568,7 +555,7 @@ def run_simulation(params: dict | None = None, seed: int = 42) -> dict:
     # Generate all the people and start one SimPy process for each arrival
     people = _generate_people(cfg, rng)
     for person in people:
-        env.process(_person_arrival_process(env, person, queues_by_side, event_log, rng, cfg))  # >>> CHANGED: + cfg
+        env.process(_person_arrival_process(env, person, queues_by_side, event_log, rng, cfg))  # 
 
     # pool of crew men who can be assigned as rowers
     crew_pool = [p for p in people if p.group == "crew" and not p.is_priority]
@@ -633,7 +620,6 @@ def run_simulation(params: dict | None = None, seed: int = 42) -> dict:
         "saved_by_group": saved_by_group,
         "boats_summary": boats_summary,
         "event_log": event_log,
-        # CHANGED: teams_cfg removed (only needed by the removed team_* KPIs)
         "kpis": _compute_kpis(cfg, people, launched_boats, event_log, horizon),
         
     }
@@ -641,7 +627,7 @@ def run_simulation(params: dict | None = None, seed: int = 42) -> dict:
 
 
 # ==============================================================================
-# >>> NEW (Ann-Laure) — 5. THEORETICAL MODEL OF THE LOWERING-TEAM SUBSYSTEM (section 7.2)
+# 5. THEORETICAL MODEL OF THE LOWERING-TEAM SUBSYSTEM (section 7.2)
 # ==============================================================================
 # Subsystem: on each side, c lowering teams (servers) serve the lifeboats (customers).
 #   - service = loading + lowering (one boat per team; the team is held for both);
@@ -730,7 +716,7 @@ if __name__ == "__main__":
     summary = {
         k: v
         for k, v in result.items()
-        if k not in ("event_log", "boats_summary", "saved_by_group", "kpis")   # CHANGED: KPIs printed below
+        if k not in ("event_log", "boats_summary", "saved_by_group", "kpis")   
     }
     print("Scenario 3 summary:", summary)
     print("Saved by group:", result["saved_by_group"])
@@ -759,9 +745,7 @@ if __name__ == "__main__":
     SEEDS = list(range(N_REPLICATIONS))     # same seeds in every model -> paired comparison
     T_975 = 1.984                           # Student t quantile (97.5%) for n - 1 = 99
 
-    # CHANGED: the table now shows the KPIs of the report (from run_simulation()["kpis"]).
-    # REMOVED: the manual list (lost, saved per group and category); the same information is
-    # now in the survival rates by class and by gender.
+    
     rows = [run_simulation(PARAMS_TO_USE, seed=s)["kpis"] for s in SEEDS]
 
     # Mean and 95% confidence interval for each KPI
